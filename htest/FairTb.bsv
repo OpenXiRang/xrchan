@@ -1,10 +1,10 @@
 package FairTb;
 
-import HwcoreCfg::*;
+import XrchanCfg::*;
 
 import Vector::*;
 import RegIf::*;
-import Fabric::*;
+import Waist::*;
 import Fakes::*;
 
 // 只问一件事：一个一刻不停的发起方会不会把另一个饿死。
@@ -16,9 +16,11 @@ module mkFairTb(Empty);
   RegIf#(AW, DW)     f <- mkFast;
   RegTarget#(AW, DW) s <- mkSlow(4);
 
-  Vector#(1, Device#(AW, DW))     fast = cons(device('h00, 'h10, f, tagged Invalid), nil);
-  Vector#(1, SlowDevice#(AW, DW)) slow = cons(slowDevice('h20, 'h10, s, tagged Invalid), nil);
-  RegTarget#(AW, DW) fab <- mkFabricT(fast, slow);
+  RegTarget#(AW, DW) ft <- asTarget(f);
+  Vector#(2, Bit#(AW)) bases = cons('h00, cons('h20, nil));
+  Vector#(2, Bit#(AW)) spans = cons('h10, cons('h10, nil));
+  Vector#(2, RegTarget#(AW, DW)) ts = cons(ft, cons(s, nil));
+  RegTarget#(AW, DW) fab <- mkRegDemux(bases, spans, ts);
 
   // 前面这个一刻不停，而且到超时也跑不完——它得一直占着，才谈得上饿死后面的。
   // 圈数给少了它自己先收工，后面那个于是照样跑得完，判据就白设了

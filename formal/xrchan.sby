@@ -1,0 +1,17 @@
+[options]
+mode bmc
+depth 12
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal mkXrchanFormalTop.v
+read -formal FIFO2.v
+read -formal -sv xrchan_props.sv
+prep -top xrchan_props
+
+[files]
+build/mkXrchanFormalTop.v
+build/FIFO2.v
+xrchan_props.sv

@@ -3,6 +3,7 @@ package NewWaistTb;
 import RegIf::*;
 import Waist::*;
 import Stream::*;
+import StreamChan::*;
 import MemIf::*;
 
 module mkHungTarget(RegTarget#(8, 32));

@@ -1,6 +1,6 @@
 package Fakes;
 
-import HwcoreCfg::*;
+import XrchanCfg::*;
 
 // 测试台共用的假设备与假发起方。放在 htest/ 里而不是 hwsrc/ 里：它们不进任何一次流片。
 

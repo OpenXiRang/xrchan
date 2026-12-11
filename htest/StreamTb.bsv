@@ -1,8 +1,9 @@
 package StreamTb;
 
-import HwcoreCfg::*;
+import XrchanCfg::*;
 import StmtFSM::*;
 import Stream::*;
+import StreamChan::*;
 
 (* synthesize *)
 module mkStreamTb(Empty);

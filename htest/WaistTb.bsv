@@ -1,6 +1,6 @@
 package WaistTb;
 
-import HwcoreCfg::*;
+import XrchanCfg::*;
 import Vector::*;
 import Clocks::*;
 import ConfigReg::*;

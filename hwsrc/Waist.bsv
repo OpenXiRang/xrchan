@@ -2,12 +2,11 @@ package Waist;
 
 import Vector::*;
 import Clocks::*;
+import DReg::*;
 import RegIf::*;
+import MemIf::*;
 
-// 腰内原语：用于分段总线与跨时钟域桥接的四类基本构件。
-// 全部基于 RegTarget / RegManager 中立契约，零总线耦合。
-
-// 1. 寄存器切片：隔离前后级组合路径，每笔请求经由寄存器锁存并回收答复。
+// 1. Register slice cut (exported under both mkRegCut and mkChanCut for XR-SCHED-003).
 module mkRegCut#(RegTarget#(aw, dw) t)(RegTarget#(aw, dw));
   Reg#(Bool)              busy <- mkReg(False);
   Reg#(Bool)              sent <- mkReg(False);
@@ -56,7 +55,12 @@ module mkRegCut#(RegTarget#(aw, dw) t)(RegTarget#(aw, dw));
   method RegRsp#(dw) rsp      = ansX;
 endmodule
 
-// 2. N:1 轮转复用器：将 m 个发起方汇成下游单个 RegManager。
+module mkChanCut#(RegTarget#(aw, dw) t)(RegTarget#(aw, dw));
+  let u <- mkRegCut(t);
+  return u;
+endmodule
+
+// 2. M:1 round-robin multiplexer -> single RegManager.
 module mkRegMux#(Vector#(m, RegManager#(aw, dw)) ms)(RegManager#(aw, dw))
     provisos (Add#(1, _x, m));
   Reg#(Bit#(TLog#(TAdd#(m, 1))))         turn <- mkReg(0);
@@ -108,7 +112,7 @@ module mkRegMux#(Vector#(m, RegManager#(aw, dw)) ms)(RegManager#(aw, dw))
   endmethod
 endmodule
 
-// 3. 1:M 地址分发器：按基址/跨度将请求路由到下游对应 RegTarget，未命中回 regErr。
+// 3. 1:K address demultiplexer -> downstream RegTargets.
 module mkRegDemux#(Vector#(k, Bit#(aw)) bases,
                    Vector#(k, Bit#(aw)) spans,
                    Vector#(k, RegTarget#(aw, dw)) ts)(RegTarget#(aw, dw))
@@ -175,7 +179,7 @@ module mkRegDemux#(Vector#(k, Bit#(aw)) bases,
   method RegRsp#(dw) rsp      = missV ? regErr : datW;
 endmodule
 
-// 4. 双时钟域同步器：当前时钟域 -> (sClk, sRst) 目标时钟域。
+// 4. Dual-clock RegTarget CDC bridge.
 module mkRegCdc#(Clock sClk, Reset sRst, RegTarget#(aw, dw) dst)(RegTarget#(aw, dw));
   Clock curClk <- exposeCurrentClock;
   Reset curRst <- exposeCurrentReset;
@@ -241,10 +245,7 @@ module mkRegCdc#(Clock sClk, Reset sRst, RegTarget#(aw, dw) dst)(RegTarget#(aw, 
   method RegRsp#(dw) rsp      = outX;
 endmodule
 
-
-import DReg::*;
-
-// 5. 零等待 RegIf 转会停顿 RegTarget（带 1 拍应答保持寄存器）。
+// 5. Zero-wait RegIf -> stalling RegTarget adapter (1-cycle response register).
 module asTarget#(RegIf#(aw, dw) r)(RegTarget#(aw, dw));
   Reg#(Bool)        ansV <- mkReg(False);
   Reg#(RegRsp#(dw)) ansX <- mkReg(unpack(0));
@@ -277,7 +278,7 @@ module asTarget#(RegIf#(aw, dw) r)(RegTarget#(aw, dw));
   method RegRsp#(dw) rsp      = ansX;
 endmodule
 
-// 6. 总线超时保护器：防止慢从机或片外总线挂死拖垮 CPU。
+// 6. Transaction timeout guard.
 interface RegTimeoutIfc#(numeric type aw, numeric type dw);
   interface RegTarget#(aw, dw) tgt;
   (* always_ready *) method Bool timedOut;
@@ -339,7 +340,7 @@ module mkRegTimeout#(Bit#(16) limit, RegTarget#(aw, dw) dst)(RegTimeoutIfc#(aw, 
   method Bool timedOut = toP;
 endmodule
 
-// 7. 地址窗口平移器：减去基地址后转发至下游目标。
+// 7. Address window offset shifter.
 module mkRegWindow#(Bit#(aw) base, RegTarget#(aw, dw) dst)(RegTarget#(aw, dw));
   method Action req(Bool valid, RegReq#(aw, dw) r);
     let q = r;
@@ -349,6 +350,140 @@ module mkRegWindow#(Bit#(aw) base, RegTarget#(aw, dw) dst)(RegTarget#(aw, dw));
   method Bool        ready    = dst.ready;
   method Bool        rspValid = dst.rspValid;
   method RegRsp#(dw) rsp      = dst.rsp;
+endmodule
+
+// 8. M:1 round-robin arbiter to a stalling RegTarget.
+module mkArb#(Vector#(m, RegManager#(aw, dw)) ms, RegTarget#(aw, dw) t)(Empty)
+    provisos (Add#(1, _x, m));
+  Reg#(Bit#(TLog#(TAdd#(m, 1))))         turn <- mkReg(0);
+  Reg#(Maybe#(Bit#(TLog#(TAdd#(m, 1))))) cur  <- mkReg(tagged Invalid);
+
+  Vector#(m, Wire#(Bool))          gnt  <- replicateM(mkDWire(False));
+  Vector#(m, Wire#(RegRsp#(dw)))   mrsp <- replicateM(
+      mkDWire(RegRsp { rdata: 0, err: False }));
+
+  Wire#(Bool)                     actW <- mkDWire(False);
+  Wire#(Bool)                     goW  <- mkDWire(False);
+  Wire#(Bit#(TLog#(TAdd#(m, 1)))) whoW <- mkDWire(0);
+  Wire#(Bit#(TLog#(TAdd#(m, 1)))) selW <- mkDWire(0);
+
+  rule issue;
+    Bit#(TLog#(TAdd#(m, 1))) s = 0;
+    Bool any = False;
+    for (Integer i = 0; i < valueOf(m); i = i + 1) begin
+      Bit#(TAdd#(TLog#(TAdd#(m, 1)), 1)) w8 = zeroExtend(turn) + fromInteger(i);
+      if (w8 >= fromInteger(valueOf(m))) w8 = w8 - fromInteger(valueOf(m));
+      Bit#(TLog#(TAdd#(m, 1))) w = truncate(w8);
+      if (!any && ms[w].valid) begin s = w; any = True; end
+    end
+
+    Bool go = False;
+    RegReq#(aw, dw) rq = unpack(0);
+    Bit#(TLog#(TAdd#(m, 1))) who = 0;
+    Bool act = False;
+    if (cur matches tagged Valid .c) begin
+      who = c;
+      act = True;
+    end else if (any) begin
+      go  = True;
+      rq  = ms[s].req;
+      who = s;
+      act = True;
+    end
+    t.req(go, rq);
+    actW <= act;
+    goW  <= go;
+    whoW <= who;
+    selW <= s;
+  endrule
+
+  rule collect;
+    Bool done = actW && t.rspValid;
+    Maybe#(Bit#(TLog#(TAdd#(m, 1)))) ncur = cur;
+    Bit#(TLog#(TAdd#(m, 1)))         nturn = turn;
+    if (done) begin
+      ncur  = tagged Invalid;
+      Bit#(TAdd#(TLog#(TAdd#(m, 1)), 1)) nx = zeroExtend(whoW) + 1;
+      if (nx >= fromInteger(valueOf(m))) nx = 0;
+      nturn = truncate(nx);
+    end else if (goW)
+      ncur = tagged Valid selW;
+    cur  <= ncur;
+    turn <= nturn;
+
+    for (Integer i = 0; i < valueOf(m); i = i + 1)
+      if (done && whoW == fromInteger(i)) begin
+        gnt[i]  <= True;
+        mrsp[i] <= t.rsp;
+      end
+  endrule
+
+  rule drive;
+    for (Integer i = 0; i < valueOf(m); i = i + 1) begin
+      ms[i].ready(gnt[i]);
+      ms[i].resp(gnt[i], mrsp[i]);
+    end
+  endrule
+endmodule
+
+// 9. LR/SC exclusive reservation monitor on MemTarget.
+module mkExclMonitor#(MemTarget#(aw, dw, iw) dst)(MemTarget#(aw, dw, iw));
+  Reg#(Bool)     resValid <- mkReg(False);
+  Reg#(Bit#(aw)) resAddr  <- mkReg(0);
+  Reg#(Bit#(iw)) resId    <- mkReg(0);
+  Reg#(Bool)     scFail   <- mkReg(False);
+  Reg#(Bit#(iw)) scId     <- mkReg(0);
+  Reg#(Bool)     pendingExcl <- mkReg(False);
+
+  Wire#(Bool)              inV <- mkDWire(False);
+  Wire#(MemReq#(aw, dw, iw)) inR <- mkDWire(unpack(0));
+
+  Bool isFailSc = inV && inR.write && inR.lock && (!resValid || resAddr != inR.addr || resId != inR.id);
+  Bool passThru = inV && !isFailSc && !scFail;
+
+  rule drive;
+    dst.req(passThru, inR);
+  endrule
+
+  rule upd;
+    if (scFail) begin
+      scFail <= False;
+    end else if (isFailSc) begin
+      scFail <= True;
+      scId <= inR.id;
+      resValid <= False;
+    end else if (passThru && dst.ready) begin
+      if (!inR.write && inR.lock) begin
+        resValid <= True;
+        resAddr <= inR.addr;
+        resId <= inR.id;
+        pendingExcl <= True;
+      end else if (inR.write && inR.lock) begin
+        resValid <= False;
+        pendingExcl <= True;
+      end else begin
+        pendingExcl <= False;
+        if (inR.write && resValid && inR.addr == resAddr)
+          resValid <= False;
+      end
+    end
+  endrule
+
+  method Action req(Bool valid, MemReq#(aw, dw, iw) r);
+    inV <= valid;
+    inR <= r;
+  endmethod
+  method Bool ready = !scFail && dst.ready;
+  method Bool rspValid = scFail || dst.rspValid;
+  method MemRsp#(dw, iw) rsp;
+    if (scFail)
+      return MemRsp { rdata: 0, err: False, last: True, id: scId, excl: False };
+    else begin
+      let x = dst.rsp;
+      x.excl = pendingExcl;
+      return x;
+    end
+  endmethod
 endmodule
 
 endpackage

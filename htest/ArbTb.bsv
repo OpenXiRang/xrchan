@@ -1,10 +1,10 @@
 package ArbTb;
 
-import HwcoreCfg::*;
+import XrchanCfg::*;
 
 import Vector::*;
 import RegIf::*;
-import Fabric::*;
+import Waist::*;
 import Fakes::*;
 
 // 装配那一级的形状：三个发起方共用一张地址图，图里一快两慢。
@@ -18,9 +18,11 @@ module mkArbTb(Empty);
   RegIf#(AW, DW)     f <- mkFast;
   RegTarget#(AW, DW) s <- mkSlow(4);
 
-  Vector#(1, Device#(AW, DW))     fast = cons(device('h00, 'h10, f, tagged Invalid), nil);
-  Vector#(1, SlowDevice#(AW, DW)) slow = cons(slowDevice('h20, 'h10, s, tagged Invalid), nil);
-  RegTarget#(AW, DW) fab <- mkFabricT(fast, slow);
+  RegTarget#(AW, DW) ft <- asTarget(f);
+  Vector#(2, Bit#(AW)) bases = cons('h00, cons('h20, nil));
+  Vector#(2, Bit#(AW)) spans = cons('h10, cons('h10, nil));
+  Vector#(2, RegTarget#(AW, DW)) ts = cons(ft, cons(s, nil));
+  RegTarget#(AW, DW) fab <- mkRegDemux(bases, spans, ts);
 
   // p0 歇得比「轮转转回它」还久，轮到它的时候它正好没在要，于是慢设备那一笔
   // 由排在后面的人发起——轮转指针停在 p0 身上，而在途的是别人。p0 随后在停顿
