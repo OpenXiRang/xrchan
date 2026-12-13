@@ -4,6 +4,8 @@ import Vector::*;
 import Clocks::*;
 import DReg::*;
 import RegIf::*;
+import CohIf::*;
+import ChanAbi::*;
 import MemIf::*;
 
 // 1. Register slice cut (exported under both mkRegCut and mkChanCut for XR-SCHED-003).
@@ -484,6 +486,84 @@ module mkExclMonitor#(MemTarget#(aw, dw, iw) dst)(MemTarget#(aw, dw, iw));
       return x;
     end
   endmethod
+endmodule
+
+
+// Explicit refinement embedding: RegTarget -> MemTarget.
+// Single-beat transactions forward transparently; multi-beat bursts return err=True rather than silently dropping beats.
+module asMem#(RegTarget#(aw, dw) t)(MemTarget#(aw, dw, iw));
+  Reg#(Bit#(iw)) idR <- mkReg(0);
+  Reg#(Bool)     burstErrR <- mkReg(False);
+  Reg#(Bool)     errValidR <- mkReg(False);
+
+  method Action req(Bool valid, MemReq#(aw, dw, iw) r);
+    Bool isBurst = (r.len != 0);
+    if (valid && t.ready) begin
+      idR <= r.id;
+      if (isBurst) begin
+        burstErrR <= True;
+        errValidR <= True;
+        t.req(False, unpack(0));
+      end else begin
+        burstErrR <= False;
+        errValidR <= False;
+        t.req(True, RegReq { addr: r.addr, write: r.write, wdata: r.wdata, wstrb: r.wstrb });
+      end
+    end else begin
+      errValidR <= False;
+      t.req(False, unpack(0));
+    end
+  endmethod
+
+  method Bool ready = t.ready;
+  method Bool rspValid = errValidR || t.rspValid;
+  method MemRsp#(dw, iw) rsp = errValidR
+    ? MemRsp { rdata: 0, err: True, last: True, id: idR, excl: False }
+    : MemRsp { rdata: t.rsp.rdata, err: t.rsp.err, last: True, id: idR, excl: False };
+endmodule
+
+// Explicit refinement embedding: MemTarget -> CohTarget (single-owner non-coherent backing memory).
+module asCoh#(MemTarget#(aw, dw, iw) m)(CohTarget#(aw, dw, iw));
+  Reg#(Bool)    grantV <- mkReg(False);
+  Reg#(CohPerm) permR  <- mkReg(PermTip);
+  Reg#(Bit#(iw)) idR   <- mkReg(0);
+  Reg#(Bool)    hasDataR <- mkReg(False);
+
+  method Action acq(Bool v, CohAcquire#(aw, iw) a);
+    if (v && m.ready) begin
+      idR <= a.srcId;
+      permR <= a.toPerm;
+      hasDataR <= True;
+      m.req(True, defaultMemReq(a.addr, False, 0, 0));
+      grantV <= True;
+    end else begin
+      m.req(False, unpack(0));
+      grantV <= False;
+    end
+  endmethod
+  method Bool acqReady = m.ready;
+  method Bool probeValid = False;
+  method CohProbe#(aw, iw) probe = unpack(0);
+  method Action probeReady(Bool r) = noAction;
+  method Action rel(Bool v, CohRelease#(aw, dw, iw) r);
+    if (v && r.hasData && m.ready) begin
+      m.req(True, defaultMemReq(r.addr, True, r.data, unpack('1)));
+    end
+  endmethod
+  method Bool relReady = m.ready;
+  method Bool grantValid = grantV || m.rspValid;
+  method CohGrant#(dw, iw) grant = CohGrant {
+    toPerm: permR, data: m.rsp.rdata, hasData: hasDataR, sinkId: idR, err: m.rsp.err
+  };
+  method Action grantAck(Bool v, CohGrantAck#(iw) a) = noAction;
+endmodule
+
+// Polymorphic 1-stage elastic channel register cut constrained by ChanABI ElasticChan.
+module mkElasticCut#(c up, c dn)(Empty) provisos (ElasticChan#(c, t));
+  rule move (canDeq(up) && canEnq(dn));
+    enq(dn, first(up));
+    deq(up);
+  endrule
 endmodule
 
 endpackage

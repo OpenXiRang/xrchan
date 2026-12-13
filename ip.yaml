@@ -2,6 +2,7 @@ name: xrchan
 version: 0.1.0
 spec: '2.0'
 kind: library
+layer: L2
 lang:
 - bsv
 deps:
@@ -9,7 +10,8 @@ deps:
 identity:
   slug: xrchan-openxirang-bsv
   display_name: OpenXiRang L2 Channel, Arbiter, Skid, and CDC Primitives
-  summary: Three-tier channel adapters (ZeroWait, Elastic skid/FIFO/gearbox, Credit links), arbiters, CDC, and exclusive monitors bound to xrabi.
+  summary: Three-tier channel adapters (ZeroWait, Elastic skid/FIFO/gearbox, Credit
+    links), arbiters, CDC, and exclusive monitors bound to xrabi.
   category: infrastructure
   maturity: formal
 params:
