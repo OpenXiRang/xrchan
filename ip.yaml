@@ -6,6 +6,7 @@ layer: L2
 lang:
 - bsv
 - bh
+- verilog
 deps:
   xrabi: ^0.1
 identity:
