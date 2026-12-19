@@ -1,0 +1,38 @@
+package AsyncFifo (
+  AsyncFifoIfc(..), binToGray, grayToBin,
+  mkAsyncFifo, mkChanAsyncCdc
+) where
+
+import Clocks
+
+binToGray :: Bit n -> Bit n
+binToGray b = b ^ (b >> 1)
+
+grayToBin :: Bit n -> Bit n
+grayToBin g =
+  let g1 = g  ^ (g  >> 1)
+      g2 = g1 ^ (g1 >> 2)
+      g3 = g2 ^ (g2 >> 4)
+      g4 = g3 ^ (g3 >> 8)
+  in  g4 ^ (g4 >> 16)
+
+interface AsyncFifoIfc a =
+  enq      :: a -> Action
+  notFull  :: Bool
+  first    :: a
+  deq      :: Action
+  notEmpty :: Bool
+
+mkAsyncFifo :: (Bits a sa) => Integer -> Clock -> Reset -> Clock -> Reset -> Module (AsyncFifoIfc a)
+mkAsyncFifo depth sClk sRst dClk _dRst =
+  module
+    q <- mkSyncFIFO depth sClk sRst dClk
+    interface AsyncFifoIfc
+      enq x    = q.enq x
+      notFull  = q.notFull
+      first    = q.first
+      deq      = q.deq
+      notEmpty = q.notEmpty
+
+mkChanAsyncCdc :: (Bits a sa) => Clock -> Reset -> Clock -> Reset -> Module (AsyncFifoIfc a)
+mkChanAsyncCdc sClk sRst dClk dRst = mkAsyncFifo 4 sClk sRst dClk dRst

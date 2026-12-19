@@ -5,6 +5,7 @@ kind: library
 layer: L2
 lang:
 - bsv
+- bh
 deps:
   xrabi: ^0.1
 identity:

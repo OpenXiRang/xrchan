@@ -1,0 +1,23 @@
+package McpSync (
+  McpSyncIfc(..), mkMcpSync
+) where
+
+import Clocks
+
+interface McpSyncIfc a =
+  send      :: a -> Action
+  sendReady :: Bool
+  recv      :: a
+  recvValid :: Bool
+  ack       :: Action
+
+mkMcpSync :: (Bits a sa) => Clock -> Reset -> Clock -> Reset -> Module (McpSyncIfc a)
+mkMcpSync sClk sRst dClk _dRst =
+  module
+    q <- mkSyncFIFO 2 sClk sRst dClk
+    interface McpSyncIfc
+      send x    = q.enq x
+      sendReady = q.notFull
+      recv      = q.first
+      recvValid = q.notEmpty
+      ack       = q.deq
