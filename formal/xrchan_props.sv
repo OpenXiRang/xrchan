@@ -16,7 +16,7 @@ module xrchan_props (
   logic [31:0] src_data;
   logic [7:0]  cred0, cred1;
   logic [3:0]  cyc;
-  logic [7:0]  in_cnt, out_cnt;
+  logic [2:0]  occ_cnt;
 
   mkXrchanFormalTop dut (
     .CLK(clk),
@@ -42,8 +42,7 @@ module xrchan_props (
 
   initial begin
     cyc = 4'd0;
-    in_cnt = 8'd0;
-    out_cnt = 8'd0;
+    occ_cnt = 3'd0;
   end
 
   always @(*) assume (rst_n == (cyc != 4'd0));
@@ -55,11 +54,13 @@ module xrchan_props (
   always @(posedge clk) begin
     cyc <= (cyc == 4'hF) ? 4'hF : (cyc + 4'd1);
     if (!rst_n) begin
-      in_cnt <= 8'd0;
-      out_cnt <= 8'd0;
+      occ_cnt <= 3'd0;
     end else begin
-      in_cnt  <= in_cnt  + (snk_valid && snk_ready ? 8'd1 : 8'd0);
-      out_cnt <= out_cnt + (src_valid && src_ready ? 8'd1 : 8'd0);
+      case ({snk_valid && snk_ready, src_valid && src_ready})
+        2'b10: occ_cnt <= occ_cnt + 3'd1;
+        2'b01: occ_cnt <= occ_cnt - 3'd1;
+        default: occ_cnt <= occ_cnt;
+      endcase
     end
   end
 
@@ -68,7 +69,8 @@ module xrchan_props (
       p_sched001_valid_hold: assert (src_valid == 1'b1);
       p_sched001_data_hold:  assert (src_data == $past(src_data));
     end
-    p_skid_count_conserved: assert (in_cnt >= out_cnt && (in_cnt - out_cnt) <= 8'd2);
+    p_skid_no_underflow:    assert (!(src_valid && src_ready && !(snk_valid && snk_ready) && occ_cnt == 3'd0));
+    p_skid_count_conserved: assert (occ_cnt <= 3'd2);
     p_credit_bound_vc0:     assert (cred0 <= 8'd2);
     p_credit_bound_vc1:     assert (cred1 <= 8'd2);
   end
