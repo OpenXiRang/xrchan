@@ -19,6 +19,7 @@
 - `Waist`: `mkRegCut`, `mkChanCut`, `mkRegMux`, `mkRegDemux`, `mkRegCdc`, `asTarget`, `mkRegTimeout`, `mkRegWindow`, `mkArb`, `mkExclMonitor`.
 - `StreamChan`: `StreamSkid`, `mkStreamSkid`, `mkStreamFifo`, `mkStreamCdc`, `StreamGearbox2to1`, `mkStreamGearbox2to1`.
 - `CreditChan`: `CreditLink`, `mkCreditLink` implementing `xrabi::ChanAbi::CreditChan`.
+- `AsyncFifo` / `McpSync`: dual-clock Gray-coded `mkAsyncFifo`, `mkMcpSync`, and `mkChanAsyncCdc` CDC lifters.
 
 ### Usage
 
